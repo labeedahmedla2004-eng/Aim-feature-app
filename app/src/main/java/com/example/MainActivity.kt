@@ -1,12 +1,18 @@
 package com.example
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,16 +27,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.outlined.Analytics
-import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.GpsFixed
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,24 +74,28 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.device.DeviceControlManager
+import com.example.overlay.FloatingOverlayService
+import com.example.recorder.RecordedVideoStore
+import com.example.recorder.ScreenRecorderMonitorState
+import com.example.recorder.ScreenRecorderService
 import com.example.ui.VanguardViewModel
-import com.example.ui.drills.DrillArenaScreen
-import com.example.ui.screens.AnalyticsScreen
-import com.example.ui.screens.CoachScreen
-import com.example.ui.screens.CrosshairCustomizerScreen
-import com.example.ui.screens.HudAndDocsScreen
-import com.example.ui.screens.TrainHubScreen
+import com.example.ui.screens.DeviceAndRecorderScreen
+import com.example.ui.screens.FullDeviceInfoScreen
+import com.example.ui.screens.LiveGamePracticeScreen
+import com.example.ui.screens.MonitorDashboardScreen
+import com.example.ui.theme.CrimsonMiss
 import com.example.ui.theme.CyanContainer
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalSurface
 import com.example.ui.theme.VanguardAimTheme
 
-const val ROUTE_TRAIN = "train"
-const val ROUTE_CROSSHAIR = "crosshair"
-const val ROUTE_COACH = "coach"
-const val ROUTE_ANALYTICS = "analytics"
-const val ROUTE_HUD_DOCS = "hud_docs"
+const val ROUTE_MONITOR = "monitor"
+const val ROUTE_LIVE_GAME = "live_game"
+const val ROUTE_DEVICE = "device"
+const val ROUTE_DEVICE_INFO = "device_info"
 
 private data class NavTab(
     val route: String,
@@ -95,93 +105,194 @@ private data class NavTab(
 )
 
 private val TopTabs = listOf(
-    NavTab(ROUTE_TRAIN, "Train", Icons.Filled.GpsFixed, Icons.Outlined.GpsFixed),
-    NavTab(ROUTE_CROSSHAIR, "Reticle", Icons.Filled.CenterFocusStrong, Icons.Outlined.CenterFocusStrong),
-    NavTab(ROUTE_COACH, "Coach", Icons.Filled.Psychology, Icons.Outlined.Psychology),
-    NavTab(ROUTE_ANALYTICS, "Stats", Icons.Filled.Analytics, Icons.Outlined.Analytics),
-    NavTab(ROUTE_HUD_DOCS, "HUD", Icons.Filled.Layers, Icons.Outlined.Layers)
+    NavTab(ROUTE_MONITOR, "Monitor", Icons.Filled.Speed, Icons.Outlined.Speed),
+    NavTab(ROUTE_LIVE_GAME, "Live Game", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
+    NavTab(ROUTE_DEVICE, "Device", Icons.Filled.Tune, Icons.Outlined.Tune)
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingRecordTrigger by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == ACTION_TRIGGER_RECORD) {
+            pendingRecordTrigger = true
+        }
         enableEdgeToEdge()
         setContent {
             VanguardAimTheme {
-                VanguardAimRoot()
+                VanguardAimRoot(
+                    externalRecordTrigger = pendingRecordTrigger,
+                    onConsumeRecordTrigger = { pendingRecordTrigger = false }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_TRIGGER_RECORD) {
+            pendingRecordTrigger = true
+        }
+    }
+
+    companion object {
+        const val ACTION_TRIGGER_RECORD = "com.example.ACTION_TRIGGER_RECORD"
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VanguardAimRoot(viewModel: VanguardViewModel = viewModel()) {
+fun VanguardAimRoot(
+    viewModel: VanguardViewModel = viewModel(),
+    externalRecordTrigger: Boolean = false,
+    onConsumeRecordTrigger: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val activeDrill = uiState.activeDrillConfig
-
-    // Full-screen interactive drill arena when a drill is active
-    if (activeDrill != null) {
-        DrillArenaScreen(
-            config = activeDrill,
-            crosshairConfig = uiState.preferences.crosshairConfig,
-            hapticsEnabled = uiState.preferences.hapticsEnabled,
-            selectedWeaponIndex = uiState.selectedWeaponIndex,
-            onSessionCompleted = { viewModel.saveCompletedSession(it) },
-            onSaveCalibrationDelta = { viewModel.saveCalibrationProfile(it) },
-            onExit = { viewModel.exitActiveDrill() }
-        )
-        return
-    }
+    val recState by ScreenRecorderMonitorState.state.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_TRAIN
+    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_MONITOR
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canDraw by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canDraw = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val topRecordLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            ScreenRecorderService.start(context, result.resultCode, result.data!!)
+        }
+    }
+
+    val topAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        topRecordLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    fun triggerScreenRecorderFlow() {
+        when {
+            recState.isRecording -> ScreenRecorderService.stop(context)
+            recState.isCountdown -> ScreenRecorderService.cancelCountdown(context)
+            else -> {
+                val recCfg = uiState.preferences.recorderSettings
+                val needsAudio = recCfg.recordInternalAudio || recCfg.recordMicAudio
+                val hasAudio = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (needsAudio && !hasAudio) {
+                    topAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    topRecordLauncher.launch(mpm.createScreenCaptureIntent())
+                }
+            }
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(externalRecordTrigger, uiState.prefsLoaded) {
+        if (externalRecordTrigger && uiState.prefsLoaded) {
+            onConsumeRecordTrigger()
+            if (!recState.isRecording && !recState.isCountdown) {
+                triggerScreenRecorderFlow()
+            }
+        }
+    }
+
+    val isFullScreenSubpage = currentRoute == ROUTE_DEVICE_INFO
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 680.dp
+        val useRail = maxWidth >= 680.dp && !isFullScreenSubpage
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = ObsidianBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                val context = LocalContext.current
-                val lifecycleOwner = LocalLifecycleOwner.current
-                var canDraw by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-                DisposableEffect(lifecycleOwner) {
-                    val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            canDraw = Settings.canDrawOverlays(context)
-                        }
-                    }
-                    lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                }
+                if (isFullScreenSubpage) return@Scaffold
                 val overlayOn = uiState.preferences.overlayActive && canDraw
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            text = "VANGUARD AIM",
+                            text = "VanguardPulse",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = ElectricCyan
                         )
                     },
                     actions = {
+                        // Quick Screen Recorder Pill
+                        val recColor = when {
+                            recState.isCountdown || recState.isPaused -> TacticalAmber
+                            recState.isRecording -> CrimsonMiss
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            onClick = { triggerScreenRecorderFlow() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = when {
+                                recState.isCountdown || recState.isPaused -> TacticalAmber.copy(alpha = 0.2f)
+                                recState.isRecording -> CrimsonMiss.copy(alpha = 0.2f)
+                                else -> TacticalSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (recState.isRecording || recState.isCountdown) recColor else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .testTag("topbar_record_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (recState.isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                                    contentDescription = "Toggle Screen Recorder",
+                                    tint = recColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = when {
+                                        recState.isCountdown -> "REC ${recState.countdownSeconds}s"
+                                        recState.isRecording && recState.isPaused -> "PAUSED"
+                                        recState.isRecording -> "REC ${RecordedVideoStore.formatDuration(recState.elapsedSeconds * 1000L)}"
+                                        else -> "REC"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = recColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // Quick Floating Monitor HUD Pill
                         Surface(
                             onClick = {
                                 if (!canDraw) {
-                                    val intent = Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}")
-                                    )
-                                    context.startActivity(intent)
+                                    DeviceControlManager.openOverlayPermission(context)
                                 } else if (overlayOn) {
-                                    com.example.overlay.FloatingOverlayService.stop(context)
+                                    FloatingOverlayService.stop(context)
                                     viewModel.setOverlayActiveFlag(false)
                                 } else {
-                                    com.example.overlay.FloatingOverlayService.start(context)
+                                    FloatingOverlayService.start(context)
                                     viewModel.setOverlayActiveFlag(true)
                                 }
                             },
@@ -196,18 +307,18 @@ fun VanguardAimRoot(viewModel: VanguardViewModel = viewModel()) {
                                 .testTag("topbar_overlay_toggle")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Layers,
-                                    contentDescription = "Toggle display overlay",
+                                    contentDescription = "Toggle monitor overlay",
                                     tint = if (overlayOn) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (overlayOn) "HUD ON" else "OVERLAY",
+                                    text = if (overlayOn) "HUD ON" else "HUD",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (overlayOn) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Bold
@@ -221,7 +332,7 @@ fun VanguardAimRoot(viewModel: VanguardViewModel = viewModel()) {
                 )
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isFullScreenSubpage) {
                     NavigationBar(containerColor = TacticalSurface) {
                         TopTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
@@ -298,83 +409,58 @@ fun VanguardAimRoot(viewModel: VanguardViewModel = viewModel()) {
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_TRAIN,
+                        startDestination = ROUTE_MONITOR,
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 760.dp)
                     ) {
-                        composable(ROUTE_TRAIN) {
-                            TrainHubScreen(
+                        composable(ROUTE_MONITOR) {
+                            MonitorDashboardScreen(
                                 uiState = uiState,
-                                onSelectDrillType = viewModel::selectDrillType,
-                                onSelectDifficulty = viewModel::selectDifficulty,
-                                onSelectDuration = viewModel::setDurationSeconds,
-                                onTargetSizeChanged = viewModel::setTargetSizeScale,
-                                onSpeedChanged = viewModel::setMovementSpeedScale,
-                                onSelectWeaponIndex = viewModel::setSelectedWeaponIndex,
-                                onToggleSnapAssist = viewModel::toggleDraftSnapAssist,
-                                onSnapStrengthChanged = viewModel::setSnapAssistStrength,
-                                onLaunchDrill = viewModel::launchConfiguredDrill,
-                                onLaunchRecommended = {
-                                    viewModel.launchRecommendedDrill(uiState.coachReport.recommendation.recommendedDrill)
-                                },
-                                onLaunchQuickWarmup = { warmupConfig ->
-                                    viewModel.launchRecommendedDrill(warmupConfig)
-                                }
-                            )
-                        }
-                        composable(ROUTE_CROSSHAIR) {
-                            CrosshairCustomizerScreen(
-                                uiState = uiState,
-                                onApplyCrosshairConfig = viewModel::applyCrosshairConfig,
-                                onSavePreset = viewModel::saveCrosshairPreset,
-                                onDeletePreset = viewModel::deleteCrosshairPreset
-                            )
-                        }
-                        composable(ROUTE_COACH) {
-                            CoachScreen(
-                                uiState = uiState,
-                                onLaunchRecommendedDrill = viewModel::launchRecommendedDrill,
-                                onAddCalibrationProfile = viewModel::saveCalibrationProfile,
-                                onDeleteCalibrationProfile = viewModel::deleteCalibrationProfile
-                            )
-                        }
-                        composable(ROUTE_ANALYTICS) {
-                            AnalyticsScreen(
-                                uiState = uiState,
-                                onDeleteSession = viewModel::deleteSession,
-                                onGoToTrain = {
-                                    navController.navigate(ROUTE_TRAIN) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            )
-                        }
-                        composable(ROUTE_HUD_DOCS) {
-                            HudAndDocsScreen(
-                                uiState = uiState,
-                                onUpdateOverlayFields = viewModel::updateOverlayFields,
                                 onSetOverlayActive = viewModel::setOverlayActiveFlag,
-                                onSetCrosshairStyle = viewModel::setCrosshairStyle,
-                                onSetCrosshairColorIndex = viewModel::setCrosshairColorIndex,
-                                onSetHapticsEnabled = viewModel::setHapticsEnabled,
-                                onSetDailyGoal = viewModel::setDailyGoal,
+                                onSetOverlayAutoEnable = viewModel::setOverlayAutoEnable,
+                                onTryAutoEnableHud = viewModel::tryAutoEnableHudOnMonitor,
+                                onTriggerScreenRecorder = { triggerScreenRecorderFlow() },
+                                onOpenFullDeviceInfo = { navController.navigate(ROUTE_DEVICE_INFO) },
+                                onApplyCrosshairConfig = viewModel::applyCrosshairConfig,
+                                onSetOverlayShowPing = viewModel::setOverlayShowPing,
+                                onSetOverlayBubbleIcon = viewModel::setOverlayBubbleIcon,
+                                onUpdateMonitorHudConfig = viewModel::updateMonitorHudConfig
+                            )
+                        }
+                        composable(ROUTE_LIVE_GAME) {
+                            LiveGamePracticeScreen(
+                                uiState = uiState,
+                                onSetOverlayActive = viewModel::setOverlayActiveFlag,
+                                onEnableOverlayCenterReticle = viewModel::setOverlayCenterReticle,
+                                onSaveGameProfile = viewModel::saveGameProfile,
+                                onAddGameProfiles = viewModel::addGameProfiles,
+                                onRemoveGameProfile = viewModel::removeGameProfile,
+                                onApplyGameLaunchSetup = viewModel::applyGameLaunchSetup,
+                                onApplySetupToAllGames = viewModel::applySetupToAllGames,
+                                onSetAutoScanGamesEnabled = viewModel::setAutoScanGamesEnabled,
+                                onSetAutoOverlayForGamesEnabled = viewModel::setAutoOverlayForGamesEnabled
+                            )
+                        }
+                        composable(ROUTE_DEVICE) {
+                            DeviceAndRecorderScreen(
+                                uiState = uiState,
+                                onSetOverlayActive = viewModel::setOverlayActiveFlag,
+                                onUpdateRecorderSettings = viewModel::updateRecorderSettings,
+                                onSetSnapAssistOptIn = viewModel::toggleDraftSnapAssist,
+                                onSetSnapAssistStrength = viewModel::setSnapAssistStrength,
+                                onSetDeadzoneRadius = viewModel::setDeadzoneRadius,
+                                onSetSmoothingCurve = viewModel::setSmoothingCurve,
+                                onSetSmoothingStrength = viewModel::setSmoothingStrength,
+                                onSetSmoothingCurveExponent = viewModel::setSmoothingCurveExponent,
+                                onResetAimTuningDefaults = viewModel::resetAimTuningDefaults,
                                 onUpdateReminders = viewModel::updateReminders,
-                                onToggleSnapAssistOptIn = viewModel::toggleDraftSnapAssist,
-                                onOpenCrosshairLab = {
-                                    navController.navigate(ROUTE_CROSSHAIR) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
                                 onClearAllData = viewModel::clearAllLocalData
+                            )
+                        }
+                        composable(ROUTE_DEVICE_INFO) {
+                            FullDeviceInfoScreen(
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }

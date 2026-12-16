@@ -6,13 +6,69 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Optional user-triggered harmless floating training HUD overlay -->
+    <!-- Optional user-triggered floating monitoring HUD overlay & real-time screen recorder -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Explicit user-granted device settings control (brightness, screen timeout, auto-rotate, DND) -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
+    <!-- Optional user-granted Usage Access to auto-start Floating HUD when added games launch from their official icon -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Read-only network link type (Wi-Fi / Cellular / Offline) and live ping ms probe for HUD -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Optional tactile feedback during live aim drills -->
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Narrow package visibility for auto-scanning installed games without QUERY_ALL_PACKAGES -->
+    <queries>
+        <package android:name="com.tencent.ig" />
+        <package android:name="com.pubg.imobile" />
+        <package android:name="com.pubg.krmobile" />
+        <package android:name="com.rekoo.pubgm" />
+        <package android:name="com.vng.pubgmobile" />
+        <package android:name="com.dts.freefireth" />
+        <package android:name="com.dts.freefiremax" />
+        <package android:name="com.activision.callofduty.shooter" />
+        <package android:name="com.garena.game.codm" />
+        <package android:name="com.activision.callofduty.warzone" />
+        <package android:name="com.netease.newspike" />
+        <package android:name="com.proximabeta.mf.uamo" />
+        <package android:name="com.farlightgames.farlight84.gp" />
+        <package android:name="com.axlebolt.standoff2" />
+        <package android:name="com.criticalforceentertainment.criticalops" />
+        <package android:name="com.pubg.newstate" />
+        <package android:name="com.proxima.dfm" />
+        <package android:name="com.sozap.armajet" />
+        <package android:name="com.alfa.bravo.combatmaster" />
+        <package android:name="com.madfingergames.legends" />
+        <package android:name="com.edkongames.mops" />
+        <package android:name="com.gamedevltd.wwh" />
+        <package android:name="com.xd.t3arena" />
+        <package android:name="com.supercell.brawlstars" />
+        <package android:name="com.mobile.legends" />
+        <package android:name="com.riotgames.league.wildrift" />
+        <package android:name="com.miHoYo.GenshinImpact" />
+        <package android:name="com.roblox.client" />
+        <package android:name="com.mojang.minecraftpe" />
+        <package android:name="com.google.android.play.games" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:name=".VanguardAimApp"
@@ -42,7 +98,21 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Optional harmless floating training HUD showing timer, session stats, crosshair placement reminder, and practice cues." />
+                android:value="User-controlled floating device monitor HUD showing FPS, RAM, battery, network status, and quick device settings." />
+        </service>
+
+        <service
+            android:name=".recorder.ScreenRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
+        <service
+            android:name=".games.GameLaunchWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled game launch detector that automatically shows the Floating HUD when an added game opens from its official icon and hides it on exit." />
         </service>
 
         <receiver

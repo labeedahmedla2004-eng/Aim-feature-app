@@ -40,4 +40,19 @@ interface VanguardDao {
 
     @Query("DELETE FROM crosshair_presets WHERE id = :id")
     suspend fun deleteCrosshairPreset(id: Long)
+
+    @Query("SELECT * FROM game_profiles ORDER BY lastPlayedAtMillis DESC, addedAtMillis DESC")
+    fun observeGameProfiles(): Flow<List<GameProfileEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGameProfile(profile: GameProfileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGameProfiles(profiles: List<GameProfileEntity>)
+
+    @Query("DELETE FROM game_profiles WHERE packageName = :packageName")
+    suspend fun deleteGameProfile(packageName: String)
+
+    @Query("UPDATE game_profiles SET lastPlayedAtMillis = :playedAtMillis WHERE packageName = :packageName")
+    suspend fun markGamePlayed(packageName: String, playedAtMillis: Long)
 }

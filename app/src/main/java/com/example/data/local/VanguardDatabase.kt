@@ -11,9 +11,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         DrillSessionEntity::class,
         CalibrationProfileEntity::class,
-        CrosshairPresetEntity::class
+        CrosshairPresetEntity::class,
+        GameProfileEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class VanguardDatabase : RoomDatabase() {
@@ -46,6 +47,34 @@ abstract class VanguardDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `game_profiles` (
+                        `packageName` TEXT NOT NULL PRIMARY KEY,
+                        `title` TEXT NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `isAutoDetected` INTEGER NOT NULL,
+                        `defaultRoutine` TEXT NOT NULL,
+                        `defaultDurationMinutes` INTEGER NOT NULL,
+                        `crosshairStyle` TEXT NOT NULL,
+                        `crosshairColorArgb` INTEGER NOT NULL,
+                        `enableHudOnLaunch` INTEGER NOT NULL,
+                        `enableCenterReticle` INTEGER NOT NULL,
+                        `enableCastOnLaunch` INTEGER NOT NULL,
+                        `applyGameBoost` INTEGER NOT NULL,
+                        `brightnessLevel` INTEGER NOT NULL,
+                        `dndOnLaunch` INTEGER NOT NULL,
+                        `setupCompleted` INTEGER NOT NULL,
+                        `addedAtMillis` INTEGER NOT NULL,
+                        `lastPlayedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): VanguardDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -53,7 +82,7 @@ abstract class VanguardDatabase : RoomDatabase() {
                     VanguardDatabase::class.java,
                     "vanguard_aim_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

@@ -63,6 +63,53 @@ data class CrosshairConfig(
     val opacity: Float = 1.0f
 )
 
+enum class SmoothingCurve(
+    val label: String,
+    val description: String,
+    val defaultExponent: Float
+) {
+    LINEAR("Linear", "Direct 1:1 input response", 1.0f),
+    EASE_OUT("Ease-Out", "Quick initial move, soft settle", 0.65f),
+    S_CURVE("S-Curve", "Balanced micro-aim and flicks", 1.0f),
+    EXPONENTIAL("Exponential", "Slow precision ramp, fast outer", 1.6f),
+    CUSTOM("Custom", "Tuned with curve exponent slider", 1.0f)
+}
+
+object AimResponseCurve {
+    /**
+     * Maps normalized input magnitude [0..1] through deadzone and smoothing curve.
+     */
+    fun evaluate(
+        input: Float,
+        deadzoneRadius: Float,
+        curve: SmoothingCurve,
+        customExponent: Float = curve.defaultExponent
+    ): Float {
+        val x = input.coerceIn(0f, 1f)
+        val dz = deadzoneRadius.coerceIn(0f, 0.35f)
+        if (x <= dz) return 0f
+        val remapped = ((x - dz) / (1f - dz).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+        return when (curve) {
+            SmoothingCurve.LINEAR -> remapped
+            SmoothingCurve.EASE_OUT -> Math.pow(remapped.toDouble(), 0.65).toFloat()
+            SmoothingCurve.S_CURVE -> remapped * remapped * (3f - 2f * remapped)
+            SmoothingCurve.EXPONENTIAL -> Math.pow(remapped.toDouble(), 1.6).toFloat()
+            SmoothingCurve.CUSTOM -> Math.pow(
+                remapped.toDouble(),
+                customExponent.coerceIn(0.5f, 2.5f).toDouble()
+            ).toFloat()
+        }.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Converts normalized smoothing strength [0..0.9] into per-frame interpolation factor.
+     */
+    fun smoothingLerpAlpha(smoothingStrength: Float): Float {
+        val s = smoothingStrength.coerceIn(0f, 0.90f)
+        return (1f - s).coerceIn(0.10f, 1.0f)
+    }
+}
+
 data class DrillConfig(
     val drillType: DrillType = DrillType.REACTION,
     val difficulty: DifficultyLevel = DifficultyLevel.OPERATIVE,
@@ -71,6 +118,10 @@ data class DrillConfig(
     val movementSpeedScale: Float = 1.0f,
     val snapAssistEnabled: Boolean = false,
     val snapAssistStrength: Float = 0.45f,
+    val deadzoneRadius: Float = 0.08f,
+    val smoothingCurve: SmoothingCurve = SmoothingCurve.LINEAR,
+    val smoothingStrength: Float = 0.35f,
+    val smoothingCurveExponent: Float = 1.0f
 )
 
 data class RecoilWeaponGuide(

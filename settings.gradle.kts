@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Vanguard Aim"
+rootProject.name = "VanguardPulse"
 
 include(":app")

@@ -12,6 +12,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.CrosshairConfig
 import com.example.data.model.CrosshairStyle
+import com.example.data.model.SmoothingCurve
+import com.example.recorder.RecorderOrientation
+import com.example.recorder.RecorderQuality
+import com.example.recorder.RecorderResolutionTemplate
+import com.example.recorder.RecorderSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -32,17 +37,36 @@ data class UserPreferences(
     // Strictly disabled by default per specification
     val snapAssistOptIn: Boolean = false,
     val snapAssistStrength: Float = 0.45f,
+    val deadzoneRadius: Float = 0.08f,
+    val smoothingCurve: SmoothingCurve = SmoothingCurve.LINEAR,
+    val smoothingStrength: Float = 0.35f,
+    val smoothingCurveExponent: Float = 1.0f,
     val crosshairStyle: CrosshairStyle = CrosshairStyle.CLASSIC_CROSS,
     val crosshairColorIndex: Int = 0,
     val crosshairConfig: CrosshairConfig = CrosshairConfig(),
     val hapticsEnabled: Boolean = true,
     val overlayActive: Boolean = false,
     val overlayShowTimer: Boolean = true,
-    val overlayShowStats: Boolean = true,
-    val overlayShowCrosshairCue: Boolean = true,
-    val overlayShowPracticeCue: Boolean = true,
-    val overlayShowCenterReticle: Boolean = true,
+    val overlayShowStats: Boolean = false,
+    val overlayShowCrosshairCue: Boolean = false,
+    val overlayShowPracticeCue: Boolean = false,
+    val overlayShowCenterReticle: Boolean = false,
     val overlayShowFps: Boolean = true,
+    val overlayShowBattery: Boolean = true,
+    val overlayShowRam: Boolean = true,
+    val overlayShowNetwork: Boolean = true,
+    val overlayShowPing: Boolean = true,
+    val overlayBubbleIcon: String = "pulse",
+    val overlayShowQuickControls: Boolean = true,
+    val overlayShowCastTelemetry: Boolean = true,
+    val overlayStartMinimized: Boolean = false,
+    val overlayOpacity: Float = 0.92f,
+    val overlayAccentColorArgb: Long = 0xFF00E5FFL,
+    val overlayCompactMode: Boolean = false,
+    val overlayAutoEnableOnCastAndMonitor: Boolean = false,
+    val autoScanGamesEnabled: Boolean = true,
+    val autoOverlayForGamesEnabled: Boolean = false,
+    val recorderSettings: RecorderSettings = RecorderSettings(),
     val onboardingDismissed: Boolean = false
 )
 
@@ -60,6 +84,10 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_TRAINED_EPOCH_DAY = longPreferencesKey("last_trained_epoch_day")
         val SNAP_ASSIST_OPT_IN = booleanPreferencesKey("snap_assist_opt_in")
         val SNAP_ASSIST_STRENGTH = floatPreferencesKey("snap_assist_strength")
+        val DEADZONE_RADIUS = floatPreferencesKey("deadzone_radius")
+        val SMOOTHING_CURVE = stringPreferencesKey("smoothing_curve")
+        val SMOOTHING_STRENGTH = floatPreferencesKey("smoothing_strength")
+        val SMOOTHING_CURVE_EXPONENT = floatPreferencesKey("smoothing_curve_exponent")
         val CROSSHAIR_STYLE = stringPreferencesKey("crosshair_style")
         val CROSSHAIR_COLOR_INDEX = intPreferencesKey("crosshair_color_index")
         val CROSSHAIR_COLOR_ARGB = longPreferencesKey("crosshair_color_argb")
@@ -78,6 +106,28 @@ class UserPreferencesRepository(private val context: Context) {
         val OVERLAY_SHOW_PRACTICE_CUE = booleanPreferencesKey("overlay_show_practice_cue")
         val OVERLAY_SHOW_CENTER_RETICLE = booleanPreferencesKey("overlay_show_center_reticle")
         val OVERLAY_SHOW_FPS = booleanPreferencesKey("overlay_show_fps")
+        val OVERLAY_SHOW_BATTERY = booleanPreferencesKey("overlay_show_battery")
+        val OVERLAY_SHOW_RAM = booleanPreferencesKey("overlay_show_ram")
+        val OVERLAY_SHOW_NETWORK = booleanPreferencesKey("overlay_show_network")
+        val OVERLAY_SHOW_PING = booleanPreferencesKey("overlay_show_ping")
+        val OVERLAY_BUBBLE_ICON = stringPreferencesKey("overlay_bubble_icon")
+        val OVERLAY_SHOW_QUICK_CONTROLS = booleanPreferencesKey("overlay_show_quick_controls")
+        val OVERLAY_SHOW_CAST_TELEMETRY = booleanPreferencesKey("overlay_show_cast_telemetry")
+        val OVERLAY_START_MINIMIZED = booleanPreferencesKey("overlay_start_minimized")
+        val OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
+        val OVERLAY_ACCENT_ARGB = longPreferencesKey("overlay_accent_argb")
+        val OVERLAY_COMPACT_MODE = booleanPreferencesKey("overlay_compact_mode")
+        val OVERLAY_AUTO_ENABLE = booleanPreferencesKey("overlay_auto_enable_cast_monitor")
+        val AUTO_SCAN_GAMES_ENABLED = booleanPreferencesKey("auto_scan_games_enabled")
+        val AUTO_OVERLAY_FOR_GAMES_ENABLED = booleanPreferencesKey("auto_overlay_for_games_enabled")
+        val RECORDER_TEMPLATE = stringPreferencesKey("recorder_template")
+        val RECORDER_ORIENTATION = stringPreferencesKey("recorder_orientation")
+        val RECORDER_CUSTOM_W = intPreferencesKey("recorder_custom_w")
+        val RECORDER_CUSTOM_H = intPreferencesKey("recorder_custom_h")
+        val RECORDER_FPS = intPreferencesKey("recorder_fps")
+        val RECORDER_QUALITY = stringPreferencesKey("recorder_quality")
+        val RECORDER_INTERNAL_AUDIO = booleanPreferencesKey("recorder_internal_audio")
+        val RECORDER_MIC_AUDIO = booleanPreferencesKey("recorder_mic_audio")
         val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
     }
 
@@ -117,18 +167,54 @@ class UserPreferencesRepository(private val context: Context) {
             longestStreakDays = prefs[Keys.LONGEST_STREAK_DAYS] ?: 0,
             lastTrainedEpochDay = lastEpoch,
             snapAssistOptIn = prefs[Keys.SNAP_ASSIST_OPT_IN] ?: false,
-            snapAssistStrength = prefs[Keys.SNAP_ASSIST_STRENGTH] ?: 0.45f,
+            snapAssistStrength = (prefs[Keys.SNAP_ASSIST_STRENGTH] ?: 0.45f).coerceIn(0.05f, 1.0f),
+            deadzoneRadius = (prefs[Keys.DEADZONE_RADIUS] ?: 0.08f).coerceIn(0.0f, 0.35f),
+            smoothingCurve = SmoothingCurve.entries.find {
+                it.name == (prefs[Keys.SMOOTHING_CURVE] ?: SmoothingCurve.LINEAR.name)
+            } ?: SmoothingCurve.LINEAR,
+            smoothingStrength = (prefs[Keys.SMOOTHING_STRENGTH] ?: 0.35f).coerceIn(0.0f, 0.90f),
+            smoothingCurveExponent = (prefs[Keys.SMOOTHING_CURVE_EXPONENT] ?: 1.0f).coerceIn(0.50f, 2.50f),
             crosshairStyle = style,
             crosshairColorIndex = colorIdx,
             crosshairConfig = crosshairConfig,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             overlayActive = prefs[Keys.OVERLAY_ACTIVE] ?: false,
             overlayShowTimer = prefs[Keys.OVERLAY_SHOW_TIMER] ?: true,
-            overlayShowStats = prefs[Keys.OVERLAY_SHOW_STATS] ?: true,
-            overlayShowCrosshairCue = prefs[Keys.OVERLAY_SHOW_CROSSHAIR_CUE] ?: true,
-            overlayShowPracticeCue = prefs[Keys.OVERLAY_SHOW_PRACTICE_CUE] ?: true,
-            overlayShowCenterReticle = prefs[Keys.OVERLAY_SHOW_CENTER_RETICLE] ?: true,
+            overlayShowStats = prefs[Keys.OVERLAY_SHOW_STATS] ?: false,
+            overlayShowCrosshairCue = prefs[Keys.OVERLAY_SHOW_CROSSHAIR_CUE] ?: false,
+            overlayShowPracticeCue = prefs[Keys.OVERLAY_SHOW_PRACTICE_CUE] ?: false,
+            overlayShowCenterReticle = prefs[Keys.OVERLAY_SHOW_CENTER_RETICLE] ?: false,
             overlayShowFps = prefs[Keys.OVERLAY_SHOW_FPS] ?: true,
+            overlayShowBattery = prefs[Keys.OVERLAY_SHOW_BATTERY] ?: true,
+            overlayShowRam = prefs[Keys.OVERLAY_SHOW_RAM] ?: true,
+            overlayShowNetwork = prefs[Keys.OVERLAY_SHOW_NETWORK] ?: true,
+            overlayShowPing = prefs[Keys.OVERLAY_SHOW_PING] ?: true,
+            overlayBubbleIcon = prefs[Keys.OVERLAY_BUBBLE_ICON] ?: "pulse",
+            overlayShowQuickControls = prefs[Keys.OVERLAY_SHOW_QUICK_CONTROLS] ?: true,
+            overlayShowCastTelemetry = prefs[Keys.OVERLAY_SHOW_CAST_TELEMETRY] ?: true,
+            overlayStartMinimized = prefs[Keys.OVERLAY_START_MINIMIZED] ?: false,
+            overlayOpacity = (prefs[Keys.OVERLAY_OPACITY] ?: 0.92f).coerceIn(0.30f, 1.0f),
+            overlayAccentColorArgb = prefs[Keys.OVERLAY_ACCENT_ARGB] ?: 0xFF00E5FFL,
+            overlayCompactMode = prefs[Keys.OVERLAY_COMPACT_MODE] ?: false,
+            overlayAutoEnableOnCastAndMonitor = prefs[Keys.OVERLAY_AUTO_ENABLE] ?: false,
+            autoScanGamesEnabled = prefs[Keys.AUTO_SCAN_GAMES_ENABLED] ?: true,
+            autoOverlayForGamesEnabled = prefs[Keys.AUTO_OVERLAY_FOR_GAMES_ENABLED] ?: false,
+            recorderSettings = RecorderSettings(
+                template = RecorderResolutionTemplate.entries.find {
+                    it.name == (prefs[Keys.RECORDER_TEMPLATE] ?: RecorderResolutionTemplate.DEVICE_NATIVE.name)
+                } ?: RecorderResolutionTemplate.DEVICE_NATIVE,
+                orientation = RecorderOrientation.entries.find {
+                    it.name == (prefs[Keys.RECORDER_ORIENTATION] ?: RecorderOrientation.MATCH_DEVICE.name)
+                } ?: RecorderOrientation.MATCH_DEVICE,
+                customWidth = (prefs[Keys.RECORDER_CUSTOM_W] ?: 1080).coerceIn(240, 3840),
+                customHeight = (prefs[Keys.RECORDER_CUSTOM_H] ?: 1920).coerceIn(240, 3840),
+                fps = (prefs[Keys.RECORDER_FPS] ?: 60).coerceIn(24, 60),
+                quality = RecorderQuality.entries.find {
+                    it.name == (prefs[Keys.RECORDER_QUALITY] ?: RecorderQuality.HIGH.name)
+                } ?: RecorderQuality.HIGH,
+                recordInternalAudio = prefs[Keys.RECORDER_INTERNAL_AUDIO] ?: true,
+                recordMicAudio = prefs[Keys.RECORDER_MIC_AUDIO] ?: false
+            ),
             onboardingDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: false
         )
     }
@@ -159,7 +245,42 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSnapAssistStrength(strength: Float) {
-        context.vanguardDataStore.edit { it[Keys.SNAP_ASSIST_STRENGTH] = strength.coerceIn(0.2f, 0.75f) }
+        context.vanguardDataStore.edit { it[Keys.SNAP_ASSIST_STRENGTH] = strength.coerceIn(0.05f, 1.0f) }
+    }
+
+    suspend fun setDeadzoneRadius(radius: Float) {
+        context.vanguardDataStore.edit { it[Keys.DEADZONE_RADIUS] = radius.coerceIn(0.0f, 0.35f) }
+    }
+
+    suspend fun setSmoothingCurve(curve: SmoothingCurve) {
+        context.vanguardDataStore.edit {
+            it[Keys.SMOOTHING_CURVE] = curve.name
+            if (curve != SmoothingCurve.CUSTOM) {
+                it[Keys.SMOOTHING_CURVE_EXPONENT] = curve.defaultExponent
+            }
+        }
+    }
+
+    suspend fun setSmoothingStrength(strength: Float) {
+        context.vanguardDataStore.edit { it[Keys.SMOOTHING_STRENGTH] = strength.coerceIn(0.0f, 0.90f) }
+    }
+
+    suspend fun setSmoothingCurveExponent(exponent: Float) {
+        context.vanguardDataStore.edit {
+            it[Keys.SMOOTHING_CURVE] = SmoothingCurve.CUSTOM.name
+            it[Keys.SMOOTHING_CURVE_EXPONENT] = exponent.coerceIn(0.50f, 2.50f)
+        }
+    }
+
+    suspend fun resetAimTuningDefaults() {
+        context.vanguardDataStore.edit {
+            it[Keys.SNAP_ASSIST_OPT_IN] = false
+            it[Keys.SNAP_ASSIST_STRENGTH] = 0.45f
+            it[Keys.DEADZONE_RADIUS] = 0.08f
+            it[Keys.SMOOTHING_CURVE] = SmoothingCurve.LINEAR.name
+            it[Keys.SMOOTHING_STRENGTH] = 0.35f
+            it[Keys.SMOOTHING_CURVE_EXPONENT] = 1.0f
+        }
     }
 
     suspend fun setCrosshairStyle(style: CrosshairStyle) {
@@ -224,6 +345,73 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.OVERLAY_SHOW_PRACTICE_CUE] = showPracticeCue
             it[Keys.OVERLAY_SHOW_CENTER_RETICLE] = showCenterReticle
             it[Keys.OVERLAY_SHOW_FPS] = showFps
+        }
+    }
+
+    suspend fun updateMonitorHudConfig(
+        showFps: Boolean,
+        showBattery: Boolean,
+        showRam: Boolean,
+        showNetwork: Boolean,
+        showTimer: Boolean,
+        showQuickControls: Boolean,
+        showCastTelemetry: Boolean,
+        showCenterReticle: Boolean,
+        startMinimized: Boolean,
+        compactMode: Boolean,
+        opacity: Float,
+        accentColorArgb: Long
+    ) {
+        context.vanguardDataStore.edit {
+            it[Keys.OVERLAY_SHOW_FPS] = showFps
+            it[Keys.OVERLAY_SHOW_BATTERY] = showBattery
+            it[Keys.OVERLAY_SHOW_RAM] = showRam
+            it[Keys.OVERLAY_SHOW_NETWORK] = showNetwork
+            it[Keys.OVERLAY_SHOW_TIMER] = showTimer
+            it[Keys.OVERLAY_SHOW_QUICK_CONTROLS] = showQuickControls
+            it[Keys.OVERLAY_SHOW_CAST_TELEMETRY] = showCastTelemetry
+            it[Keys.OVERLAY_SHOW_CENTER_RETICLE] = showCenterReticle
+            it[Keys.OVERLAY_START_MINIMIZED] = startMinimized
+            it[Keys.OVERLAY_COMPACT_MODE] = compactMode
+            it[Keys.OVERLAY_OPACITY] = opacity.coerceIn(0.30f, 1.0f)
+            it[Keys.OVERLAY_ACCENT_ARGB] = accentColorArgb
+        }
+    }
+
+    suspend fun setOverlayOpacity(opacity: Float) {
+        context.vanguardDataStore.edit { it[Keys.OVERLAY_OPACITY] = opacity.coerceIn(0.30f, 1.0f) }
+    }
+
+    suspend fun setOverlayShowPing(show: Boolean) {
+        context.vanguardDataStore.edit { it[Keys.OVERLAY_SHOW_PING] = show }
+    }
+
+    suspend fun setOverlayBubbleIcon(iconKey: String) {
+        context.vanguardDataStore.edit { it[Keys.OVERLAY_BUBBLE_ICON] = iconKey }
+    }
+
+    suspend fun setOverlayAutoEnable(enabled: Boolean) {
+        context.vanguardDataStore.edit { it[Keys.OVERLAY_AUTO_ENABLE] = enabled }
+    }
+
+    suspend fun setAutoScanGamesEnabled(enabled: Boolean) {
+        context.vanguardDataStore.edit { it[Keys.AUTO_SCAN_GAMES_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoOverlayForGamesEnabled(enabled: Boolean) {
+        context.vanguardDataStore.edit { it[Keys.AUTO_OVERLAY_FOR_GAMES_ENABLED] = enabled }
+    }
+
+    suspend fun updateRecorderSettings(settings: RecorderSettings) {
+        context.vanguardDataStore.edit {
+            it[Keys.RECORDER_TEMPLATE] = settings.template.name
+            it[Keys.RECORDER_ORIENTATION] = settings.orientation.name
+            it[Keys.RECORDER_CUSTOM_W] = settings.customWidth.coerceIn(240, 3840)
+            it[Keys.RECORDER_CUSTOM_H] = settings.customHeight.coerceIn(240, 3840)
+            it[Keys.RECORDER_FPS] = settings.fps.coerceIn(24, 60)
+            it[Keys.RECORDER_QUALITY] = settings.quality.name
+            it[Keys.RECORDER_INTERNAL_AUDIO] = settings.recordInternalAudio
+            it[Keys.RECORDER_MIC_AUDIO] = settings.recordMicAudio
         }
     }
 

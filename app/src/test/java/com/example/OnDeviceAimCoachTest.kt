@@ -4,6 +4,10 @@ import com.example.ai.AimArchetype
 import com.example.ai.OnDeviceAimCoach
 import com.example.data.local.DrillSessionEntity
 import com.example.data.model.DrillType
+import com.example.recorder.RecorderOrientation
+import com.example.recorder.RecorderResolutionCalculator
+import com.example.recorder.RecorderResolutionTemplate
+import com.example.recorder.RecorderSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,5 +77,48 @@ class OnDeviceAimCoachTest {
         assertTrue(report.hasEnoughData)
         assertTrue(report.formScore >= 75)
         assertEquals(AimArchetype.PRECISION_SURGEON, report.archetype)
+    }
+
+    @Test
+    fun recorderResolution_scalesTemplatesAndAlignsTo16() {
+        val native = RecorderResolutionCalculator.resolveDimensions(
+            deviceWidth = 1080,
+            deviceHeight = 2400,
+            settings = RecorderSettings(template = RecorderResolutionTemplate.DEVICE_NATIVE)
+        )
+        assertEquals(1088 to 2400, native)
+
+        val hdLandscape = RecorderResolutionCalculator.resolveDimensions(
+            deviceWidth = 1080,
+            deviceHeight = 2400,
+            settings = RecorderSettings(
+                template = RecorderResolutionTemplate.HD_720P,
+                orientation = RecorderOrientation.LANDSCAPE
+            )
+        )
+        assertEquals(1600 to 720, hdLandscape)
+        assertEquals(0, hdLandscape.first % 16)
+        assertEquals(0, hdLandscape.second % 16)
+
+        val customPortrait = RecorderResolutionCalculator.resolveDimensions(
+            deviceWidth = 1080,
+            deviceHeight = 2400,
+            settings = RecorderSettings(
+                template = RecorderResolutionTemplate.CUSTOM,
+                orientation = RecorderOrientation.PORTRAIT,
+                customWidth = 1445,
+                customHeight = 903
+            )
+        )
+        assertEquals(896 to 1440, customPortrait)
+        assertEquals(0, customPortrait.first % 16)
+        assertEquals(0, customPortrait.second % 16)
+    }
+
+    @Test
+    fun fullDeviceInfo_formatsBytesAndSummary() {
+        assertEquals("0 MB", com.example.device.FullDeviceInfoCollector.formatBytes(0L))
+        assertEquals("512 MB", com.example.device.FullDeviceInfoCollector.formatBytes(512L * 1024L * 1024L))
+        assertEquals("8.00 GB", com.example.device.FullDeviceInfoCollector.formatBytes(8L * 1024L * 1024L * 1024L))
     }
 }

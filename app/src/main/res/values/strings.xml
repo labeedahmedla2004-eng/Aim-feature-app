@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Vanguard Aim</string>
-    <string name="nav_train">Train</string>
-    <string name="nav_coach">Coach</string>
-    <string name="nav_analytics">Analytics</string>
-    <string name="nav_hud">HUD &amp; Docs</string>
-    <string name="offline_badge">100% OFFLINE • ON-DEVICE AI • NO GAME HOOKS</string>
+    <string name="app_name">VanguardPulse</string>
+    <string name="nav_monitor">Monitor</string>
+    <string name="nav_live_game">Live Game</string>
+    <string name="nav_device">Device</string>
+    <string name="offline_badge">100% OFFLINE • REAL DEVICE MONITOR • EXPLICIT PERMISSIONS</string>
     <string name="training_aid_badge">TRAINING AID ACTIVE</string>
-    <string name="overlay_notification_channel_name">Floating Training HUD</string>
-    <string name="overlay_notification_channel_desc">Shows status while the harmless floating training cue overlay is active.</string>
+    <string name="overlay_notification_channel_name">Floating Monitor HUD</string>
+    <string name="overlay_notification_channel_desc">Shows status while the floating device monitor overlay is active.</string>
+    <string name="recorder_notification_channel_name">Gameplay Screen Recorder</string>
+    <string name="recorder_notification_channel_desc">Active while recording real-time gameplay video locally.</string>
     <string name="reminder_notification_channel_name">Daily Practice &amp; Streak Alerts</string>
     <string name="reminder_notification_channel_desc">Offline daily training reminders and streak protection alerts.</string>
 </resources>

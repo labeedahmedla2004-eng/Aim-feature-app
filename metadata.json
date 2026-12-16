@@ -1,5 +1,5 @@
 {
-  "name": "Vanguard Aim",
+  "name": "VanguardPulse",
   "description": "Offline-first AI aim-training companion with customizable drills, opt-in in-app snap assist, on-device coaching, performance analytics, floating HUD overlay, and daily streak reminders.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

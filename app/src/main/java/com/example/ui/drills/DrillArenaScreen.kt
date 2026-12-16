@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ai.OnDeviceAimCoach
 import com.example.data.local.CalibrationProfileEntity
 import com.example.data.local.DrillSessionEntity
+import com.example.data.model.AimResponseCurve
 import com.example.data.model.CrosshairConfig
 import com.example.data.model.DrillConfig
 import com.example.data.model.DrillType
@@ -520,7 +521,16 @@ fun DrillArenaScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("drill_arena_canvas")
-                            .pointerInput(config.drillType, config.snapAssistEnabled, baseRadiusPx) {
+                            .pointerInput(
+                                config.drillType,
+                                config.snapAssistEnabled,
+                                config.snapAssistStrength,
+                                config.deadzoneRadius,
+                                config.smoothingCurve,
+                                config.smoothingStrength,
+                                config.smoothingCurveExponent,
+                                baseRadiusPx
+                            ) {
                                 if (config.drillType == DrillType.REACTION || config.drillType == DrillType.SENSITIVITY) {
                                     detectTapGestures(
                                         onTap = { tapOffset ->
@@ -585,11 +595,27 @@ fun DrillArenaScreen(
                                             isTouching = true
                                             reticlePos = startOffset
                                         },
-                                        onDrag = { change, _ ->
+                                        onDrag = { change, dragAmount ->
                                             change.consume()
+                                            val rawMag = hypot(dragAmount.x, dragAmount.y)
+                                            val normMag = (rawMag / 48f).coerceIn(0f, 1f)
+                                            val curvedNorm = AimResponseCurve.evaluate(
+                                                input = normMag,
+                                                deadzoneRadius = config.deadzoneRadius,
+                                                curve = config.smoothingCurve,
+                                                customExponent = config.smoothingCurveExponent
+                                            )
+                                            if (curvedNorm <= 0f) {
+                                                // Inside deadzone threshold; ignore micro-drift
+                                                return@detectDragGestures
+                                            }
+                                            val scale = if (normMag > 0f) (curvedNorm / normMag) else 1f
+                                            val alpha = AimResponseCurve.smoothingLerpAlpha(config.smoothingStrength)
+                                            val targetX = (reticlePos.x + dragAmount.x * scale).coerceIn(0f, arenaWidthPx)
+                                            val targetY = (reticlePos.y + dragAmount.y * scale).coerceIn(0f, arenaHeightPx)
                                             reticlePos = Offset(
-                                                change.position.x.coerceIn(0f, arenaWidthPx),
-                                                change.position.y.coerceIn(0f, arenaHeightPx)
+                                                reticlePos.x + (targetX - reticlePos.x) * alpha,
+                                                reticlePos.y + (targetY - reticlePos.y) * alpha
                                             )
                                         },
                                         onDragEnd = {
