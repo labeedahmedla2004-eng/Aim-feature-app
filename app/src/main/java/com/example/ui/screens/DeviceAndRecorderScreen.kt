@@ -91,6 +91,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.SmoothingCurve
 import com.example.device.DeviceControlManager
+import com.example.device.DeviceSnapshot
 import com.example.notifications.OfflineReminderScheduler
 import com.example.overlay.FloatingOverlayService
 import com.example.recorder.RecordedVideoItem
@@ -140,7 +141,8 @@ fun DeviceAndRecorderScreen(
     val recSettings = prefs.recorderSettings
     val recState by ScreenRecorderMonitorState.state.collectAsStateWithLifecycle()
 
-    var snapshot by remember { mutableStateOf(DeviceControlManager.readSnapshot(context)) }
+    val isLowRam = remember { DeviceControlManager.isLowRamDevice(context) }
+    var snapshot by remember { mutableStateOf(DeviceSnapshot()) }
     var brightnessSlider by remember(snapshot.brightness) { mutableFloatStateOf(snapshot.brightness.toFloat()) }
     var volumeSlider by remember(snapshot.mediaVolume) { mutableIntStateOf(snapshot.mediaVolume) }
     var showMoreOptions by remember { mutableStateOf(false) }
@@ -249,10 +251,11 @@ fun DeviceAndRecorderScreen(
 
     LaunchedEffect(Unit) {
         reloadVideos()
+        val intervalMs = if (isLowRam) 2800L else 1800L
         while (true) {
             val next = withContext(Dispatchers.IO) { DeviceControlManager.readSnapshot(context) }
             if (next != snapshot) snapshot = next
-            delay(1500L)
+            delay(intervalMs)
         }
     }
 

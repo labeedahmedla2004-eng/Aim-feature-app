@@ -131,15 +131,25 @@ class FloatingOverlayService : Service() {
     private var startMillis = System.currentTimeMillis()
     private var currentCrosshairConfig = CrosshairConfig()
 
+    private val isLowRam: Boolean by lazy {
+        DeviceControlManager.isLowRamDevice(applicationContext)
+    }
+    private val metricsIntervalMs: Long by lazy {
+        if (isLowRam) 1800L else 1200L
+    }
+    private var lastRenderedPingLabel: String? = null
+
     private val pingMonitor by lazy {
-        PingMonitor { snapshot ->
+        PingMonitor(
+            probeIntervalMs = if (isLowRam) PingMonitor.LOW_END_PROBE_INTERVAL_MS else PingMonitor.DEFAULT_PROBE_INTERVAL_MS
+        ) { snapshot ->
             lastPingSnapshot = snapshot
             updatePingReadout()
         }
     }
 
     private val fpsMeter by lazy {
-        FpsMeter(context = this, windowMillis = 650L) { t ->
+        FpsMeter(context = this, windowMillis = if (isLowRam) 900L else 650L) { t ->
             fpsText?.apply {
                 val dropTag = if (t.droppedFrames > 0) " • ${t.droppedFrames} drop" else ""
                 text = if (compactMode) {
@@ -167,7 +177,7 @@ class FloatingOverlayService : Service() {
     private val monitorTickRunnable = object : Runnable {
         override fun run() {
             refreshLiveDeviceMetrics()
-            handler.postDelayed(this, 1000L)
+            handler.postDelayed(this, metricsIntervalMs)
         }
     }
 
@@ -175,6 +185,7 @@ class FloatingOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        OverlayRuntimeState.isRunning = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
     }
@@ -198,6 +209,12 @@ class FloatingOverlayService : Service() {
             ACTION_TOGGLE_MINIMIZE -> {
                 if (rootContainer != null) {
                     setMinimizedState(!isMinimized)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_MINIMIZE -> {
+                if (rootContainer != null && !isMinimized) {
+                    setMinimizedState(true)
                 }
                 return START_NOT_STICKY
             }
@@ -278,7 +295,7 @@ class FloatingOverlayService : Service() {
             }
 
             if (showFps && !isMinimized) fpsMeter.start() else fpsMeter.stop()
-            if (showPing) pingMonitor.start() else pingMonitor.stop()
+            if (showPing && (!isLowRam || !isMinimized)) pingMonitor.start() else pingMonitor.stop()
             updatePingReadout()
             refreshLiveDeviceMetrics()
             syncCenterReticleOverlay()
@@ -778,8 +795,11 @@ class FloatingOverlayService : Service() {
     }
 
     private fun updatePingReadout() {
+        val nextLabel = "PING: ${lastPingSnapshot.label}"
+        if (nextLabel == lastRenderedPingLabel) return
+        lastRenderedPingLabel = nextLabel
         pingText?.apply {
-            text = "PING: ${lastPingSnapshot.label}"
+            text = nextLabel
             val color = when (lastPingSnapshot.quality) {
                 PingQuality.EXCELLENT -> Color.rgb(0, 230, 118)
                 PingQuality.MODERATE -> Color.rgb(255, 179, 0)
@@ -803,11 +823,12 @@ class FloatingOverlayService : Service() {
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(190L)
+                .setDuration(if (isLowRam) 130L else 190L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
         if (showFps && !isMinimized) fpsMeter.start() else fpsMeter.stop()
+        if (showPing && (!isLowRam || !isMinimized)) pingMonitor.start() else pingMonitor.stop()
     }
 
     private fun computeBgAlpha(opacity: Float): Int {
@@ -1148,6 +1169,8 @@ class FloatingOverlayService : Service() {
     private fun stopOverlayAndService() {
         if (isClosing) return
         isClosing = true
+        OverlayRuntimeState.isRunning = false
+        OverlayRuntimeState.lastClosedAtMs = System.currentTimeMillis()
         val root = rootContainer
         if (root != null) {
             root.animate().cancel()
@@ -1173,6 +1196,8 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        OverlayRuntimeState.isRunning = false
+        OverlayRuntimeState.lastClosedAtMs = System.currentTimeMillis()
         fpsMeter.stop()
         pingMonitor.stop()
         handler.removeCallbacks(monitorTickRunnable)
@@ -1214,8 +1239,10 @@ class FloatingOverlayService : Service() {
         const val ACTION_STOP = "com.example.overlay.ACTION_STOP"
         const val ACTION_REFRESH = "com.example.overlay.ACTION_REFRESH"
         const val ACTION_TOGGLE_MINIMIZE = "com.example.overlay.ACTION_TOGGLE_MINIMIZE"
+        const val ACTION_MINIMIZE = "com.example.overlay.ACTION_MINIMIZE"
 
         fun start(context: Context) {
+            OverlayRuntimeState.isRunning = true
             val intent = Intent(context, FloatingOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -1225,20 +1252,40 @@ class FloatingOverlayService : Service() {
         }
 
         fun refreshIfRunning(context: Context) {
-            if (!Settings.canDrawOverlays(context)) return
+            if (!Settings.canDrawOverlays(context) || !OverlayRuntimeState.isRunning) return
             val intent = Intent(context, FloatingOverlayService::class.java).apply {
                 action = ACTION_REFRESH
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
+        }
+
+        fun minimize(context: Context) {
+            if (!Settings.canDrawOverlays(context) || !OverlayRuntimeState.isRunning) return
+            val intent = Intent(context, FloatingOverlayService::class.java).apply {
+                action = ACTION_MINIMIZE
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, FloatingOverlayService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
+}
+
+/**
+ * Lightweight in-memory runtime flag shared between [FloatingOverlayService] and
+ * game launch watcher so the watcher knows immediately if the user closed the HUD.
+ */
+object OverlayRuntimeState {
+    @Volatile
+    var isRunning: Boolean = false
+
+    @Volatile
+    var lastClosedAtMs: Long = 0L
 }
 
 private class SpacerView(context: Context, widthPx: Int) : View(context) {

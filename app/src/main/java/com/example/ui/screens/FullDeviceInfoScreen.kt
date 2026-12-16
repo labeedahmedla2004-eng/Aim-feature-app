@@ -107,8 +107,9 @@ fun FullDeviceInfoScreen(onBack: () -> Unit) {
 
     LaunchedEffect(info != null) {
         val baseCount = info?.cpuCores ?: return@LaunchedEffect
+        val pollMs = if (com.example.device.DeviceControlManager.isLowRamDevice(context)) 2000L else 1000L
         while (true) {
-            delay(1000L)
+            delay(pollMs)
             val updated = withContext(Dispatchers.IO) {
                 FullDeviceInfoCollector.readCpuCores(baseCount)
             }

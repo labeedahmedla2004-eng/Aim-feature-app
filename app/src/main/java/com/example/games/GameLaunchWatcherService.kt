@@ -23,6 +23,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.VanguardDatabase
 import com.example.device.DeviceControlManager
 import com.example.overlay.FloatingOverlayService
+import com.example.overlay.OverlayRuntimeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class GameWatcherStatus(
     val isRunning: Boolean = false,
@@ -69,14 +71,19 @@ class GameLaunchWatcherService : Service() {
     private var trackedGamesByPkg: Map<String, GameProfileEntity> = emptyMap()
     private var lastForegroundPkg: String? = null
     private var activeTrackedPkg: String? = null
+    private var gameInBackground = false
     private var autoStartedHud = false
     private var serviceStartMs = 0L
     private var lastQueryEndMs = 0L
+    private var isCheckingForeground = false
+    private val pollIntervalMs: Long by lazy {
+        if (DeviceControlManager.isLowRamDevice(applicationContext)) LOW_END_POLL_INTERVAL_MS else POLL_INTERVAL_MS
+    }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             checkForegroundApp()
-            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+            mainHandler.postDelayed(this, pollIntervalMs)
         }
     }
 
@@ -125,7 +132,13 @@ class GameLaunchWatcherService : Service() {
         return START_NOT_STICKY
     }
 
+    private data class UsageBatchResult(
+        val latestForegroundPkg: String? = null,
+        val destroyedPackages: Set<String> = emptySet()
+    )
+
     private fun checkForegroundApp() {
+        if (isCheckingForeground) return
         if (!DeviceControlManager.hasUsageStatsPermission(this)) {
             stopWatcher()
             return
@@ -134,48 +147,91 @@ class GameLaunchWatcherService : Service() {
         val now = System.currentTimeMillis()
         val windowStart = (lastQueryEndMs - 500L).coerceAtLeast(serviceStartMs)
         lastQueryEndMs = now
+        isCheckingForeground = true
 
-        val detected = queryTopForegroundPackage(windowStart, now)
-        if (detected != null) {
-            lastForegroundPkg = detected
-        }
-
-        val currentPkg = lastForegroundPkg ?: return
-        // Stay active while viewing our own app only if user didn't leave for another app?
-        // Actually if user leaves the game even to go home or Vanguard, auto-hide the auto-started HUD.
-        val matchedGame = trackedGamesByPkg[currentPkg]
-
-        if (matchedGame != null) {
-            if (activeTrackedPkg != matchedGame.packageName) {
-                activeTrackedPkg = matchedGame.packageName
-                onTrackedGameEntered(matchedGame)
+        serviceScope.launch {
+            val batch = try {
+                withContext(Dispatchers.IO) {
+                    queryLatestGameEvents(windowStart, now)
+                }
+            } finally {
+                isCheckingForeground = false
             }
-        } else if (activeTrackedPkg != null) {
-            onTrackedGameExited()
+
+            if (batch.latestForegroundPkg != null) {
+                lastForegroundPkg = batch.latestForegroundPkg
+            }
+
+            val currentPkg = lastForegroundPkg
+            val matchedGame = if (currentPkg != null) trackedGamesByPkg[currentPkg] else null
+
+            if (matchedGame != null) {
+                if (activeTrackedPkg != matchedGame.packageName) {
+                    activeTrackedPkg = matchedGame.packageName
+                    gameInBackground = false
+                    onTrackedGameEntered(matchedGame)
+                } else if (gameInBackground) {
+                    gameInBackground = false
+                    ensureHudRunningForActiveGame(minimizeAfterStart = false)
+                }
+            } else if (activeTrackedPkg != null) {
+                // Game went to background (e.g. Home / Recents): keep HUD service alive as a minimized bubble.
+                if (!gameInBackground) {
+                    gameInBackground = true
+                    FloatingOverlayService.minimize(this@GameLaunchWatcherService)
+                }
+            }
+
+            // If user closed the HUD with X while a tracked game session is active, auto-restart after 2 seconds.
+            if (activeTrackedPkg != null &&
+                !OverlayRuntimeState.isRunning &&
+                now - OverlayRuntimeState.lastClosedAtMs >= AUTO_RESTART_DELAY_MS
+            ) {
+                ensureHudRunningForActiveGame(minimizeAfterStart = gameInBackground)
+            }
         }
     }
 
-    private fun queryTopForegroundPackage(startMs: Long, endMs: Long): String? {
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
-        val events = runCatching { usm.queryEvents(startMs, endMs) }.getOrNull() ?: return null
+    private fun ensureHudRunningForActiveGame(minimizeAfterStart: Boolean) {
+        if (!Settings.canDrawOverlays(this)) return
+        autoStartedHud = true
+        FloatingOverlayService.start(this)
+        if (minimizeAfterStart) {
+            mainHandler.postDelayed({
+                if (gameInBackground && activeTrackedPkg != null && OverlayRuntimeState.isRunning) {
+                    FloatingOverlayService.minimize(this)
+                }
+            }, 350L)
+        }
+        serviceScope.launch {
+            prefsRepo.setOverlayActive(true)
+        }
+    }
+
+    private fun queryLatestGameEvents(startMs: Long, endMs: Long): UsageBatchResult {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return UsageBatchResult()
+        val events = runCatching { usm.queryEvents(startMs, endMs) }.getOrNull() ?: return UsageBatchResult()
         val event = UsageEvents.Event()
         var latestPkg: String? = null
         var latestTime = 0L
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val pkg = event.packageName
+            if (pkg.isNullOrBlank()) continue
+
             val isForegroundEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
             } else {
                 @Suppress("DEPRECATION")
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             }
-            if (isForegroundEvent && event.timeStamp >= latestTime && !event.packageName.isNullOrBlank()) {
+            if (isForegroundEvent && event.timeStamp >= latestTime) {
                 latestTime = event.timeStamp
-                latestPkg = event.packageName
+                latestPkg = pkg
             }
         }
-        return latestPkg
+        return UsageBatchResult(latestForegroundPkg = latestPkg)
     }
 
     private fun onTrackedGameEntered(game: GameProfileEntity) {
@@ -229,6 +285,7 @@ class GameLaunchWatcherService : Service() {
 
     private fun onTrackedGameExited() {
         activeTrackedPkg = null
+        gameInBackground = false
         autoStartedHud = false
         GameWatcherState.update {
             it.copy(
@@ -316,7 +373,9 @@ class GameLaunchWatcherService : Service() {
     companion object {
         const val CHANNEL_ID = "vanguard_game_watcher_channel"
         const val NOTIFICATION_ID = 4003
-        const val POLL_INTERVAL_MS = 1_200L
+        const val POLL_INTERVAL_MS = 1_400L
+        const val LOW_END_POLL_INTERVAL_MS = 2_200L
+        const val AUTO_RESTART_DELAY_MS = 2_000L
         const val ACTION_STOP = "com.example.games.ACTION_STOP_WATCHER"
 
         fun start(context: Context) {

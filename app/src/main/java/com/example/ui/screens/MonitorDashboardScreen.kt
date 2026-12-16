@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CrosshairConfig
 import com.example.data.model.CrosshairStyle
 import com.example.device.DeviceControlManager
+import com.example.device.DeviceSnapshot
 import com.example.overlay.FloatingOverlayService
 import com.example.overlay.OverlayBubbleIcon
 import com.example.recorder.RecordedVideoStore
@@ -151,7 +152,8 @@ fun MonitorDashboardScreen(
     val recState by ScreenRecorderMonitorState.state.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
-    var snapshot by remember { mutableStateOf(DeviceControlManager.readSnapshot(context)) }
+    val isLowRam = remember { DeviceControlManager.isLowRamDevice(context) }
+    var snapshot by remember { mutableStateOf(DeviceSnapshot(canDrawOverlays = android.provider.Settings.canDrawOverlays(context))) }
     var windowTelemetry by remember { mutableStateOf(LiveFrameTelemetry(displayRefreshHz = snapshot.displayRefreshHz)) }
     var showCrosshairSettings by remember { mutableStateOf(true) }
     var showHudFeatures by remember { mutableStateOf(true) }
@@ -177,10 +179,11 @@ fun MonitorDashboardScreen(
     }
 
     LaunchedEffect(Unit) {
+        val intervalMs = if (isLowRam) 2500L else 1500L
         while (true) {
             val next = withContext(Dispatchers.IO) { DeviceControlManager.readSnapshot(context) }
             if (next != snapshot) snapshot = next
-            delay(1200L)
+            delay(intervalMs)
         }
     }
 

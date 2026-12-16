@@ -41,6 +41,26 @@ data class DeviceSnapshot(
 
 object DeviceControlManager {
 
+    @Volatile
+    private var cachedLowRam: Boolean? = null
+
+    /**
+     * Detects low-end / low-RAM devices (API isLowRamDevice or <= 3.2 GB total RAM).
+     * Result is cached in memory to avoid repeated ActivityManager IPC calls.
+     */
+    fun isLowRamDevice(context: Context): Boolean {
+        cachedLowRam?.let { return it }
+        val actMgr = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLow = if (actMgr != null) {
+            val memInfo = ActivityManager.MemoryInfo()
+            actMgr.getMemoryInfo(memInfo)
+            val totalGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+            actMgr.isLowRamDevice || (memInfo.totalMem > 0L && totalGb <= 3.2)
+        } else false
+        cachedLowRam = isLow
+        return isLow
+    }
+
     fun readSnapshot(context: Context): DeviceSnapshot {
         val resolver = context.contentResolver
         val canWrite = Settings.System.canWrite(context)

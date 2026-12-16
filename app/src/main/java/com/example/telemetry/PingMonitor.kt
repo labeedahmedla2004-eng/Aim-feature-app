@@ -40,6 +40,7 @@ data class PingSnapshot(
  * Works across Wi-Fi and cellular networks where raw ICMP ping is restricted on Android.
  */
 class PingMonitor(
+    private val probeIntervalMs: Long = DEFAULT_PROBE_INTERVAL_MS,
     private val onPing: (PingSnapshot) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,7 +50,10 @@ class PingMonitor(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         val exec = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "VanguardPulsePingProbe").apply { isDaemon = true }
+            Thread(r, "VanguardPulsePingProbe").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
         }
         executor = exec
         exec.scheduleWithFixedDelay({
@@ -66,7 +70,7 @@ class PingMonitor(
                     }
                 }
             }
-        }, 0L, PROBE_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        }, 0L, probeIntervalMs.coerceAtLeast(1500L), TimeUnit.MILLISECONDS)
     }
 
     fun stop() {
@@ -93,7 +97,8 @@ class PingMonitor(
     }
 
     companion object {
-        private const val PROBE_INTERVAL_MS = 2000L
+        const val DEFAULT_PROBE_INTERVAL_MS = 2000L
+        const val LOW_END_PROBE_INTERVAL_MS = 4000L
         private const val CONNECT_TIMEOUT_MS = 1400
         private val PROBE_TARGETS = listOf(
             "1.1.1.1" to 53,

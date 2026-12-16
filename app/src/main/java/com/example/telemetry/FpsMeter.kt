@@ -114,6 +114,7 @@ class FpsMeter(
     private var frameCount = 0
     private var worstDeltaNanos = 0L
     private var droppedFrames = 0
+    private var cachedDisplayHz = 60
 
     private fun readDisplayHz(): Int {
         val dm = context?.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -133,10 +134,11 @@ class FpsMeter(
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
 
-            val displayHz = readDisplayHz()
+            val displayHz = cachedDisplayHz
             val expectedFrameNs = 1_000_000_000L / displayHz
 
             if (windowStartNanos == 0L) {
+                cachedDisplayHz = readDisplayHz()
                 windowStartNanos = frameTimeNanos
                 lastFrameNanos = frameTimeNanos
                 frameCount = 0
@@ -153,13 +155,15 @@ class FpsMeter(
 
                 val elapsedNanos = frameTimeNanos - windowStartNanos
                 if (elapsedNanos >= windowMillis * 1_000_000L && frameCount > 0) {
+                    val freshHz = readDisplayHz()
+                    cachedDisplayHz = freshHz
                     val elapsedSec = elapsedNanos / 1_000_000_000.0
-                    val fps = (frameCount / elapsedSec).roundToInt().coerceIn(1, displayHz)
+                    val fps = (frameCount / elapsedSec).roundToInt().coerceIn(1, freshHz)
                     val avgMs = ((elapsedNanos / frameCount.toDouble()) / 1_000_000.0).toFloat()
                     val worstMs = (worstDeltaNanos / 1_000_000.0).toFloat()
                     onSample(
                         LiveFrameTelemetry(
-                            displayRefreshHz = displayHz,
+                            displayRefreshHz = freshHz,
                             measuredFps = fps,
                             avgFrameTimeMs = avgMs,
                             worstFrameMs = worstMs,
